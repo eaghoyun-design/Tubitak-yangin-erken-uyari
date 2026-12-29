@@ -3,7 +3,7 @@ import requests
 from rothermel import rothermel_ros
 
 # 28 Temmuz 2021 Manavgat yangını (Yeniköy çevresi başlangıç koordinatı)
-LAT, LON = 36.8700, 31.4800
+LAT, LON = 36.8844, 31.3534
 KUM, KIL = 55, 20  # api_servisi.py Manavgat toprak profili
 
 url = (
