@@ -1,7 +1,7 @@
-streamlit
-folium
-streamlit-folium
-streamlit-js-eval
-plotly
-requests
-pandas
+streamlit>=1.42,<2
+folium>=0.18,<2
+streamlit-folium>=0.24,<1
+streamlit-js-eval>=0.1,<2
+plotly>=5.24,<8
+requests>=2.32,<3
+pandas>=2.2,<4

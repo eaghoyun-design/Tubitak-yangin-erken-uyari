@@ -72,7 +72,7 @@ def rakim_ve_egim_hesapla(lat1, lon1, lat2, lon2, mesafe_m):
             egim_frac = 0.0
         return rakim1, rakim2, egim_frac
     except Exception:
-        return 500.0, 550.0, 0.15
+        return None, None, None
 
 def nasa_aktif_yangin_tara(hedef_lat, hedef_lon, yaricap_km=50.0):
     # days=3 parametresi ile sadece son 3 gün içindeki gerçek aktif yangınlar taranır
@@ -84,9 +84,10 @@ def nasa_aktif_yangin_tara(hedef_lat, hedef_lon, yaricap_km=50.0):
         for ev in events:
             for geo in ev.get("geometry", []):
                 coords = geo.get("coordinates", [])
-                if len(coords) >= 2:
+                if len(coords) >= 2 and isinstance(coords[0], (int,float)) and isinstance(coords[1], (int,float)):
                     f_lon, f_lat = coords[0], coords[1]
-                    fark_km = ((f_lat - hedef_lat)**2 + (f_lon - hedef_lon)**2)**0.5 * 111.0
+                    from varis import mesafe_ve_aci_hesapla
+                    fark_km = mesafe_ve_aci_hesapla(hedef_lat,hedef_lon,f_lat,f_lon)[0] / 1000
                     if fark_km <= yaricap_km:
                         bulunan_yanginlar.append({
                             "baslik": ev.get("title", "Termal Anomali"),
