@@ -41,6 +41,16 @@ def tablo(rows,model,no=None):
         item['İlk seçim '+model]='Evet' if item['Aday']==ilk['ad'] else ''
         if model=='M4':
             item['İkinci seçim']='Evet' if best and item['Aday']==best['ad'] else ''
+    # Sabit hedef modu: istenen ve gerçek yol ucu ayrı kaydedilir.
+    if rows and all("hedef_sapma" in r for r in rows):
+        by_name={r["ad"]:r for r in rows}
+        for item in data:
+            r=by_name[item["Aday"]]
+            item.update({"İstenen enlem":round(r["istenen_lat"],6),
+                         "İstenen boylam":round(r["istenen_lon"],6),
+                         "Yol ucu enlem":round(r["lat"],6),
+                         "Yol ucu boylam":round(r["lon"],6),
+                         "Hedef sapması (m)":round(r["hedef_sapma"],1)})
     st.dataframe(data,hide_index=True)
     import pandas as pd
     st.download_button("Karşılaştırmayı indir",pd.DataFrame(data).to_csv(index=False,sep=";",decimal=",").encode("utf-8-sig"),f"Deney_{no}_kontrol.csv" if no else f"Harita_{model}.csv","text/csv")
@@ -65,7 +75,7 @@ def demo():
     st.caption("Veri kaynağı: adaylar.csv (ilk 500 deney). Puanlar ve zaman farkları açılışta yeniden hesaplanır. Harita modu gerçek yol geometrisi kullanır ve bu deneylerden farklıdır.")
 
 @st.cache_data(ttl=300,show_spinner=False)
-def rota(bas,hedef,araba):
+def rota(bas,hedef,araba,hedef_sinir=60):
     profil="car/route/v1/driving" if araba else "foot/route/v1/foot"
     url=f"https://routing.openstreetmap.de/routed-{profil}/{bas[1]},{bas[0]};{hedef[1]},{hedef[0]}"
     try:
@@ -75,11 +85,22 @@ def rota(bas,hedef,araba):
         pts=[(float(y),float(x)) for x,y in r['geometry']['coordinates']]
         L=float(r['distance'])
         if len(pts)<2 or not 0<L<100000 or any(not(-90<=y<=90 and -180<=x<=180) for y,x in pts):return None
-        if max(polar(*bas,*pts[0])[0],polar(*hedef,*pts[-1])[0])>60:return None
+        if polar(*bas,*pts[0])[0]>60 or polar(*hedef,*pts[-1])[0]>hedef_sinir:return None
         if sum(polar(*a,*b)[0] for a,b in zip(pts,pts[1:]))<1:return None
         return dict(pts=pts,metre=L)
     except (requests.RequestException,ValueError,KeyError,IndexError,TypeError):
         return None
+
+def sabit_hedefler(bas):
+    """Koşullardan bağımsız beş geometrik eğitim noktası; yol veya güvenli alan değildir."""
+    lat, lon = bas
+    adaylar = []
+    for i, (mesafe, derece) in enumerate(((650, 0), (650, 90), (750, 180), (750, 270), (950, 135)), 1):
+        a = math.radians(derece)
+        y = lat + mesafe*math.cos(a)/111320
+        x = lon + mesafe*math.sin(a)/(111320*max(math.cos(math.radians(lat)), .1))
+        adaylar.append(dict(ad=f"Deneme {i}", lat=y, lon=x))
+    return adaylar
 
 def harita(bas,odak,hiz,yon,araba,aday_getir):
     st.subheader("Yol karşılaştırması")
@@ -90,25 +111,41 @@ def harita(bas,odak,hiz,yon,araba,aday_getir):
         st.caption("Rapordaki deneylerle aynı puanlama ve 3,4 elips oranı. Haritada yayılma yönü rüzgârın gittiği yöndür. Deneyden farklı olarak OSRM yolunu kullanırız. 241 nokta burada aynı hava koşullarında kontrol edilir.")
     bek=st.sidebar.slider("Çıkış gecikmesi (dk)",0,20,0) if not araba else 0
     yaya=st.sidebar.slider("Yürüme hızı (m/dk)",30,120,75,5) if not araba else 75
-    kaynaklar=["OSM adaylarını ara"]
+    kaynaklar=["Sabit 5 eğitim hedefi (OSRM)", "OSM adaylarını ara"] if not araba else ["OSM adaylarını ara"]
     if bas==(41.0973,28.7961):
         kaynaklar.insert(0,"Başakşehir • 3 örnek hedef")
     kaynak=st.radio("Hedef kaynağı",kaynaklar,horizontal=True)
     if kaynak.startswith("Başakşehir"):
         st.caption("Üç deneme koordinatı yalnızca yol geometrisini karşılaştırmak içindir. Toplanma alanı değildir. Yol verisi OSRM üzerinden gelir.")
+    sabit = kaynak.startswith("Sabit 5")
+    if sabit:
+        st.caption("Beş hedef önceden belirlenen yön ve uzaklıklardan üretilir. Bunlar park, toplanma alanı veya tahliye önerisi değildir. OSRM'nin verdiği gerçek yol uçları kullanılır. Başlangıçta en çok 60 m, hedefte en çok 200 m sapmaya izin verilir; sapma CSV'de kaydedilir. Koşullar değişince hedefleri yeniden getirmek gerekmez.")
     key=(bas,araba,kaynak)
     if st.button("Aday yolları getir",type="primary"):
         st.session_state.pop('yollar',None)
         with st.spinner("Harita verileri alınıyor…"):
             if kaynak.startswith("Başakşehir"):
                 adaylar=[dict(ad="Örnek "+str(i+1),lat=y,lon=x) for i,(y,x) in enumerate([(41.102,28.79),(41.102,28.80),(41.095,28.79)])]
+            elif sabit:
+                adaylar=sabit_hedefler(bas)
             else:
-                adaylar=aday_getir(*bas,0.)
+                try:
+                    adaylar=aday_getir(*bas,0.)
+                except RuntimeError as exc:
+                    st.warning(str(exc))
+                    adaylar=[]
             records=[]
             for i,r in enumerate(sorted(adaylar,key=lambda r:polar(*bas,r['lat'],r['lon'])[0])[:5]):
                 if i:time.sleep(1.1)
-                geo=rota(bas,(r['lat'],r['lon']),araba)
-                if geo:records.append(dict(r,**geo,ad=f"{i+1} · "+r['ad']))
+                hedef=(r['lat'],r['lon'])
+                geo=rota(bas,hedef,araba,200 if sabit else 60)
+                if geo:
+                    kayit=dict(r,**geo,ad=r['ad'] if sabit else f"{i+1} · "+r['ad'])
+                    if sabit:
+                        y,x=geo['pts'][-1]
+                        kayit.update(lat=y,lon=x,hedef_sapma=polar(*hedef,y,x)[0],
+                                     istenen_lat=hedef[0],istenen_lon=hedef[1])
+                    records.append(kayit)
             st.session_state.yollar=(key,records,min(len(adaylar),5))
     m=folium.Map(location=bas,zoom_start=13)
     folium.Marker(bas,tooltip="Başlangıç").add_to(m)
@@ -117,7 +154,9 @@ def harita(bas,odak,hiz,yon,araba,aday_getir):
     saved=st.session_state.get('yollar')
     if saved and saved[0]==key:
         _,routes,total=saved
-        st.caption(f"İncelenen {total} adaydan {len(routes)} yol kullanılabildi. Uçları 60 m’den uzak eşleşmeler elenir. Yol uçları harita noktalarından sapabilir.")
+        st.caption(f"İncelenen {total} adaydan {len(routes)} yol kullanılabildi. Başlangıç sapma sınırı 60 m, hedef sapma sınırı {200 if sabit else 60} m.")
+        if not total:
+            st.warning("Aday listesi boş. Sabit eğitim hedeflerini deneyebilir veya OSM sorgusunu yeniden yapabilirsiniz.")
         best=None
         if not routes:
             st.warning("Aday veya geçerli yol alınamadı. Düz çizgiyle rota üretilmedi. Başka bir konum ya da örnek deney seçin.")
