@@ -6,36 +6,27 @@ import plotly.graph_objects as go
 from streamlit_folium import st_folium
 from streamlit_js_eval import get_geolocation
 from api_servisi import (
-    canli_hava_durumu_cek, yakit_nemi_hesapla, 
-    rakim_ve_egim_hesapla, nasa_aktif_yangin_tara
+    canli_hava_durumu_cek, 
+    nasa_aktif_yangin_tara
 )
-from varis import mesafe_ve_aci_hesapla, eliptik_hiz_ve_varis_suresi
-from rothermel import rothermel_ros
+from varis import mesafe_ve_aci_hesapla
+from yakit_v38 import MODELS, ros, report_page
 
 from panel import demo,harita
 st.title("Orman yangını · Yol ve zaman deneyi")
 st.warning("Eğitim ve tatbikat içindir. Gerçek bir yangında bu modeli yol tarifi veya tahliye kararı için kullanmayın.")
-if st.sidebar.radio("Çalışma alanı",["Örnek deneyler","Harita ve tatbikat"])=="Örnek deneyler":
+area = st.sidebar.radio("Çalışma alanı", ["V38 • Rapor kontrolü", "Örnek deneyler", "Harita ve tatbikat"])
+if area == "V38 • Rapor kontrolü":
+    report_page()
+    st.stop()
+if area == "Örnek deneyler":
+    st.caption("V38 • Sanal deneyler sabit senaryo hızlarını kullanır. Yakıt hesabı için Rapor kontrolü bölümünü açın.")
     demo()
     st.stop()
 if "kullanici_lat" not in st.session_state: st.session_state.kullanici_lat = 41.0973 
 if "kullanici_lon" not in st.session_state: st.session_state.kullanici_lon = 28.7961
 if "secili_adres" not in st.session_state: st.session_state.secili_adres = "Başakşehir, İstanbul"
 if "son_aramalar" not in st.session_state: st.session_state.son_aramalar = []
-
-# ==============================================================================
-# FİZİKSEL YAYILMA HIZINA GÖRE KUSURSUZ SIRALANMIŞ MODELLER
-# ==============================================================================
-GELISTIRILMIS_YAKIT_MODELLERI = {
-    "Kuru Yapraklı Meşe Ormanı": {"w0": 1.12, "delta": 0.061, "mx": 0.30, "sigma_m": 6562},
-    "Çam İbresi / Döküntü": {"w0": 0.65, "delta": 0.061, "mx": 0.25, "sigma_m": 8500},
-    "Kozalaklı Sık Orman": {"w0": 2.69, "delta": 0.305, "mx": 0.25, "sigma_m": 6562},
-    "Kısa Kuru Ot / Çayır": {"w0": 0.168, "delta": 0.305, "mx": 0.12, "sigma_m": 11483},
-    "Kuru Tarım Alanı / Buğday": {"w0": 0.896, "delta": 0.305, "mx": 0.15, "sigma_m": 11483},
-    "Uzun Otlar ve Sazlık": {"w0": 0.672, "delta": 0.762, "mx": 0.25, "sigma_m": 4921},
-    "Seyrek Çalı / Fundalık": {"w0": 0.448, "delta": 0.61, "mx": 0.20, "sigma_m": 6562},
-    "Maki / Sık Çalı": {"w0": 1.12, "delta": 1.829, "mx": 0.20, "sigma_m": 6562}
-}
 
 # ==============================================================================
 # YARDIMCI FONKSİYONLAR VE ÖNBELLEK
@@ -130,31 +121,10 @@ def nokta_adaylari_getir(lat, lon, guvenli_aci):
     return adaylar
 
 @st.cache_data(ttl=3600)
-def otonom_zemin_analizi(lat, lon):
-    yakitlar = list(GELISTIRILMIS_YAKIT_MODELLERI.keys())
-    def kelimeyle_bul(ak):
-        for y in yakitlar:
-            if any(k in y for k in ak): return y
-        return yakitlar[0]
-    if lat < 38.5 and lon < 34.0: return kelimeyle_bul(["Maki", "Çalı"]), "📍 Ege/Akdeniz"
-    elif lat > 40.0 and lon > 31.0: return kelimeyle_bul(["Kozalak", "Orman"]), "📍 Karadeniz"
-    else: return kelimeyle_bul(["Tarım", "Ot"]), "📍 İç/Doğu Anadolu"
-
-def otonom_toprak_analizi(yakit_adi):
-    if "Orman" in yakit_adi or "Kozalak" in yakit_adi or "İbre" in yakit_adi: return 40, 20, "Kahverengi Orman (Dengeli Tınlı)"
-    elif "Çalı" in yakit_adi or "Maki" in yakit_adi or "Funda" in yakit_adi: return 30, 40, "Terra Rossa (Yüksek Kil)"
-    else: return 55, 15, "Bozkır / Kestane (Kumlu ve Kurak)"
-
-@st.cache_data(ttl=3600)
 def hizli_hava(lat, lon):
     try: return canli_hava_durumu_cek(lat, lon)
     except Exception: return {"ruzgar_10m_mih":15.,"bagil_nem":40,"ruzgar_yonu":180,"durum":"Yedek"}
 
-@st.cache_data(ttl=3600)
-def hizli_egim(y_lat, y_lon, k_lat, k_lon, mesafe):
-    try: return rakim_ve_egim_hesapla(y_lat, y_lon, k_lat, k_lon, mesafe)
-    except Exception: return None,None,None
-        
 @st.cache_data(ttl=300)
 def hizli_nasa(lat, lon, cap):
     try: return nasa_aktif_yangin_tara(lat, lon, cap)
@@ -169,7 +139,7 @@ konum_yontemi = st.sidebar.radio("Konum Belirleme:", ["🔍 Bölge / Yer Ara", "
 if konum_yontemi == "🔍 Bölge / Yer Ara":
     aranan_yer = st.sidebar.text_input(
         "Bölge, Mahalle veya Yer Adı Yazıp Enter'a Basın:",
-        placeholder="Örn: Kocaeli körfez"
+        placeholder="Örn: Manavgat"
     )
 
     if aranan_yer and len(aranan_yer.strip()) >= 3:
@@ -259,101 +229,44 @@ else:
         st.stop()
     st.write("En yakın EONET olay kaydı",yanginlar[0]["baslik"],yanginlar[0]["tarih"])
 mesafe_m, kullanici_acisi = mesafe_ve_aci_hesapla(y_lat, y_lon, k_lat, k_lon)
-rakim1, rakim2, oto_egim = hizli_egim(y_lat, y_lon, k_lat, k_lon, mesafe_m)
-hava = hizli_hava(k_lat, k_lon)
-
-if oto_egim is None or hava.get("durum")!="Canlı API Verisi Alındı":
-    if "Uydu" in calisma_modu:
-        st.error("Güncel hava veya yükselti alınamadı. Canlı hesap durduruldu.")
+live = "Uydu" in calisma_modu
+if live:
+    hava = hizli_hava(k_lat,k_lon)
+    if hava.get("durum") != "Canlı API Verisi Alındı":
+        st.error("Hava verisi alınamadı. Canlı hesap durduruldu.")
         st.stop()
-    st.info("Bazı çevre verileri alınamadı. Tatbikatta aşağıdaki elle ayarlanabilir değerler kullanılıyor.")
-    if oto_egim is None: oto_egim=0.
-oto_yakit, analiz = otonom_zemin_analizi(k_lat, k_lon)
-oto_kum, oto_kil, toprak_tipi = otonom_toprak_analizi(oto_yakit)
-
-if calisma_modu in ["🔥 Yatay Düzlem Tatbikat (Jüri Sandbox)", "🗺️ Kuşbakışı Tatbikat (Harita)"]:
-    st.sidebar.markdown("**☁️ Meteoroloji**")
-    sim_ruzgar = st.sidebar.slider("Rüzgar Hızı (km/sa)", 0.0, 100.0, 25.0, 1.0)
-    sim_yon = st.sidebar.slider("Rüzgarın Geldiği Yön (Derece)", 0, 360, int(hava["ruzgar_yonu"]), 1)
-    sim_nem = st.sidebar.slider("Bağıl Nem (%)", 5, 100, max(5,int(hava["bagil_nem"])), 1)
-
-    st.sidebar.markdown("**🌿 Bitki & Toprak (Fizik)**")
-    y_liste = list(GELISTIRILMIS_YAKIT_MODELLERI.keys())
-    s_yakit = st.sidebar.selectbox("Manuel Yakıt Modeli", y_liste, index=y_liste.index(oto_yakit) if oto_yakit in y_liste else 0)
-    
-    c_kum, c_kil = st.sidebar.columns(2)
-    sim_kum = c_kum.number_input("Kum (%)", 0, 100, oto_kum)
-    sim_kil = c_kil.number_input("Kil (%)", 0, 100, oto_kil)
-
-    sim_egim_y = st.sidebar.slider("Arazi Eğimi (%)", -100, 100, min(100,int(oto_egim*100)), 1)
-
-    r_mih = sim_ruzgar / 1.60934
-    r_kmh = sim_ruzgar
-    r_yon = float(sim_yon)
-    nem, yakit = float(sim_nem), GELISTIRILMIS_YAKIT_MODELLERI[s_yakit]
-    kum, kil = sim_kum, sim_kil
-    egim = sim_egim_y / 100.0
-    secilen_bitki_adi = s_yakit
+    r_kmh, r_yon = hava["ruzgar_10m_mih"]*1.60934, float(hava["ruzgar_yonu"])
+    st.warning("EONET olay kaydı anlık yangın sınırı değildir. Rüzgâr önbellekte bir saat kalabilir. Yakıt, nem ve eğim aşağıdaki varsayımlardır.")
 else:
-    r_mih, r_kmh, r_yon, nem = hava["ruzgar_10m_mih"], hava["ruzgar_10m_mih"] * 1.60934, float(hava["ruzgar_yonu"]), hava["bagil_nem"]
-    yakit, egim = GELISTIRILMIS_YAKIT_MODELLERI[oto_yakit], oto_egim
-    kum, kil = oto_kum, oto_kil
-    secilen_bitki_adi = oto_yakit
-
-    st.warning("EONET olay noktası, yangının anlık sınırını göstermez. Hava verileri bir saate kadar önbellekte kalabilir.")
-
-# --- FİZİK HESAPLARI ---
-_, gercek_nem = yakit_nemi_hesapla(nem, kum, kil)
-try:
-    R_head = rothermel_ros(yakit["w0"], yakit["delta"], yakit["mx"], yakit["sigma_m"], 18622, 513, 0.0555, 0.010, gercek_nem, r_mih * 26.8224 * 0.4, egim)
-    R_kul, sure_dk = eliptik_hiz_ve_varis_suresi(R_head, r_mih, (r_yon + 180.0) % 360.0, kullanici_acisi, mesafe_m)
-    if R_head <= 0.001 or R_kul <= 0.001 or math.isnan(R_kul) or math.isnan(sure_dk): R_kul, sure_dk = 0.0, 0.0
-
-except Exception:
-    st.error("Yayılma hızı hesaplanamadı.")
+    st.sidebar.subheader("Meteoroloji")
+    sim_ruzgar = r_kmh = st.sidebar.slider("Rüzgâr hızı (km/sa, 10 m)",0.,100.,25.,1.)
+    r_yon = st.sidebar.slider("Rüzgârın geldiği yön (°)",0,360,315)
+st.sidebar.subheader("V38 • Çok sınıflı yakıt")
+model = st.sidebar.selectbox("Yakıt modeli", list(MODELS), index=3, format_func=lambda k:f"{k} · {MODELS[k]}")
+dead = st.sidebar.number_input("Ölü yakıt nemi (%)",0.,100.,7.8,0.1,format="%.1f")
+living = st.sidebar.number_input("Canlı yakıt nemi (%)",1.,300.,100.,1.)
+slope = st.sidebar.slider("Yangının yukarı eğimi (%)",0,100,0)
+egim = slope/100
+st.sidebar.caption("Ölü nemi üç ölü sınıfa, canlı nemi varsa canlı sınıflara uygulanır. Nem kuru ağırlığa göredir. Eğim yangın içindir. Haritada yürüme hızı sabittir.")
+R_head = ros(model,r_kmh,dead/100,egim,living/100)
+ecc = math.sqrt(1-1/3.4**2)
+theta = math.radians(r_yon+180-kullanici_acisi)
+R_kul = R_head*(1-ecc)/(1-ecc*math.cos(theta))
+st.subheader(f"V38 · {MODELS[model]}")
+c1,c2,c3=st.columns(3)
+c1.metric("Baş yayılma hızı",f"{R_head:.2f} m/dk")
+c2.metric("Alevde rüzgâr",f"{r_kmh*.4:.1f} km/sa")
+c3.metric("Merkeze model süresi",f"{mesafe_m/R_kul:.1f} dk" if R_kul>0.001 else "Hesaplanmadı")
+st.caption(f"Merkeze uzaklık {mesafe_m:.0f} m · Elips oranı 3,4 · Rüzgârın yokuş yukarı estiği varsayılır. Yakıt türü saha ölçümü değildir.")
+if R_head>0.001:
+    semi_major = R_head*180/(1+ecc)
+    area_ha = math.pi*semi_major**2/3.4/10000
+    st.caption(f"Üç saatlik elips alanı {area_ha:.2f} ha · Sabit hızla geometrik hesap, gözlenen yanmış alan değildir.")
+if R_head<=0.001:
+    st.warning("Hesaplanan hız sıfıra yakın. Bu, yangın tehlikesinin bulunmadığı anlamına gelmez.")
     st.stop()
-saat, dakika = (int(sure_dk // 60), int(sure_dk % 60)) if sure_dk > 60 else (0, int(sure_dk))
-sure_metin = f"{saat} sa {dakika} dk" if sure_dk > 60 else f"{sure_dk:.0f} dk"
-m_km = mesafe_m / 1000.0
-
-# ------------------------------------------------------------------------------
-# EKOLOJİK/EKONOMİK HASAR HESAPLAMASI (ELİPS ALAN FORMÜLÜ)
-# ------------------------------------------------------------------------------
-L_3saat = R_head * 180 
-lw_ratio = 1.0 + 0.12 * r_kmh 
-W_3saat = L_3saat / lw_ratio if lw_ratio > 0 else L_3saat 
-alan_m2 = (math.pi * L_3saat * W_3saat) / 4.0
-tahmini_hektar = alan_m2 / 10000.0
-# --- METRİKLER VE ALARMLAR ---
-c1, c2, c3, c4 = st.columns(4)
-c1.metric("🌬️ Rüzgar / Eğim", f"{r_kmh:.1f} km/sa", f"Eğim: %{egim*100:.0f}")
-c2.metric("📏 Kuş Uçuşu Mesafe", f"{m_km:.2f} km", f"{mesafe_m:.0f} metre")
-
-c3.metric("Baş yayılma hızı", f"{R_head:.2f} m/dk")
-c4.metric("Varış modülü · Tahmini süre",sure_metin if R_kul>0.001 else "Hesaplanamadı")
-st.caption(f"Üç saatlik elips alanı {tahmini_hektar:.2f} hektar. Bu geometrik bir tahmindir. Varış modülü üstel elips, alan hesabı doğrusal oran, M4 ise deneydeki sabit 3,4 oranını kullanır.")
-# GÖRSELLEŞTİRME (YATAY KESİT VEYA KUŞBAKIŞI HARİTA)
-# ==============================================================================
-if calisma_modu == "🔥 Yatay Düzlem Tatbikat (Jüri Sandbox)":
-    
-    if secilen_bitki_adi == "Kuru Yapraklı Meşe Ormanı":
-        zemin_renk, bitki_ikon = "#3A5F0B", "🌳"
-    elif secilen_bitki_adi == "Çam İbresi / Döküntü":
-        zemin_renk, bitki_ikon = "#8B5A2B", "🍂"
-    elif secilen_bitki_adi == "Kozalaklı Sık Orman":
-        zemin_renk, bitki_ikon = "#1B4D3E", "🌲"
-    elif secilen_bitki_adi == "Kısa Kuru Ot / Çayır":
-        zemin_renk, bitki_ikon = "#9ACD32", "🌱"
-    elif secilen_bitki_adi == "Kuru Tarım Alanı / Buğday":
-        zemin_renk, bitki_ikon = "#DAA520", "🌾"
-    elif secilen_bitki_adi == "Uzun Otlar ve Sazlık":
-        zemin_renk, bitki_ikon = "#7CFC00", "🎋"
-    elif secilen_bitki_adi == "Seyrek Çalı / Fundalık":
-        zemin_renk, bitki_ikon = "#A0522D", "🪨"
-    elif secilen_bitki_adi == "Maki / Sık Çalı":
-        zemin_renk, bitki_ikon = "#556B2F", "🌿"
-    else:
-        zemin_renk, bitki_ikon = "#9ACD32", "🌱"
+if calisma_modu.startswith("🔥"):
+    zemin_renk, bitki_ikon = "#556B2F", "🌱" if model in (1,2,3) else "🌳"
 
     x_noktalari = [0, mesafe_m]
     y_noktalari = [0, mesafe_m * egim]
